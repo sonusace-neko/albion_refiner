@@ -75,7 +75,7 @@ class RefiningReport {
             b.ledger.inventory.last.quantity * b.ledger.inventory.last.unitCost;
     final estimated = b.steps.any((r) => r.step.stationEstimated == true);
     return RefiningReport(
-        'T${c.start - 1} to T${c.end} $product',
+        '${c.lowerTierName(c.start - 1)} to ${c.outputTierName(c.end)} $product',
         reportDate(date),
         c.complete
             ? 'Refining complete - cost record'
@@ -111,13 +111,13 @@ class RefiningReport {
               [
                 for (final r in b.steps)
                   ReportRow(
-                      'T${r.step.tier} $raw left',
+                      '${c.rawTierName(r.step.tier)} $raw left',
                       r.rawRemaining == null
                           ? 'Not recorded'
                           : '${reportNumber(r.rawRemaining!, decimals: 0)} items / ${reportSilver(r.rawRemainingValue)}'),
                 for (final stock
                     in b.ledger.inventory.take(b.ledger.inventory.length - 1))
-                  ReportRow('T${stock.tier} $product left',
+                  ReportRow('${c.outputTierName(stock.tier)} $product left',
                       '${reportNumber(stock.quantity, decimals: 0)} items / ${reportSilver(stock.quantity * stock.unitCost)}'),
                 ReportRow('Leftover inputs - value', reportSilver(inputLeft)),
               ],
@@ -126,7 +126,8 @@ class RefiningReport {
           ReportSection(
               'Finished materials - cost reference',
               [
-                ReportRow('T${last.step.tier} $product produced',
+                ReportRow(
+                    '${c.outputTierName(last.step.tier)} $product produced',
                     reportNumber(last.step.actualOutput!, decimals: 0)),
                 ReportRow('Cost per finished item',
                     '${reportNumber(last.outputUnitCost, decimals: 2)} silver'),
@@ -137,11 +138,13 @@ class RefiningReport {
                   'Keep this production cost for your sale reference. When the batch sells, compare the money received after all sale fees with this cost. Leftover input materials are separate and are not part of the finished batch cost.'),
           for (final r in b.steps)
             ReportSection(
-                'T${r.step.tier} refining details',
+                '${c.outputTierName(r.step.tier)} refining details',
                 [
+                  ReportRow('Recipe per cycle',
+                      '${r.outputPerCraft} ${c.outputTierName(r.step.tier)} from ${r.step.rawPerCraft} ${c.rawTierName(r.step.tier)} raw and ${r.lowerPerCraft} ${c.lowerTierName(r.step.tier - 1)} refined'),
                   ReportRow('Finished $product made',
                       reportNumber(r.step.actualOutput!, decimals: 0)),
-                  ReportRow('Started with T${r.step.tier} $raw',
+                  ReportRow('Started with ${c.rawTierName(r.step.tier)} $raw',
                       reportNumber(r.step.rawAvailable, decimals: 0)),
                   ReportRow(
                       '$raw used',
@@ -158,9 +161,10 @@ class RefiningReport {
                       r.rawReturnRate == null
                           ? 'Not recorded'
                           : '${reportNumber(r.rawReturnRate!, decimals: 2)}%'),
-                  ReportRow('Started with T${r.step.tier - 1} $product',
+                  ReportRow(
+                      'Started with ${c.lowerTierName(r.step.tier - 1)} $product',
                       reportNumber(r.lowerStarting, decimals: 0)),
-                  ReportRow('T${r.step.tier - 1} $product used',
+                  ReportRow('${c.lowerTierName(r.step.tier - 1)} $product used',
                       '${reportNumber(r.step.actualLower!, decimals: 0)} x ${reportNumber(r.lowerUnitCost, decimals: 2)} = ${reportSilver(r.lowerCost)}'),
                   ReportRow(
                       '$product returned over all passes',
@@ -179,7 +183,8 @@ class RefiningReport {
                       r.rawRemaining == null
                           ? 'Not recorded'
                           : '${reportNumber(r.rawRemaining!, decimals: 0)} / ${reportSilver(r.rawRemainingValue)}'),
-                  ReportRow('Lower-tier $product left after step',
+                  ReportRow(
+                      '${c.lowerTierName(r.step.tier - 1)} $product left after step',
                       '${reportNumber(r.lowerRemaining, decimals: 0)} / ${reportSilver(r.lowerRemainingValue)}'),
                   ReportRow(
                       r.step.stationEstimated == true

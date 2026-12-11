@@ -110,12 +110,15 @@ class _ChainPageState extends State<ChainPage> {
         isExpanded: true,
         decoration: InputDecoration(labelText: label),
         items: [
-          for (var tier = label == 'Final tier' ? chain.start : 3;
+          for (var tier =
+                  label == 'Final tier' ? chain.start : chain.minimumStart;
               tier <= 8;
               tier++)
             DropdownMenuItem(
                 value: tier,
-                child: Text('T${label == 'Materials tier' ? tier - 1 : tier}'))
+                child: Text(label == 'Materials tier'
+                    ? chain.lowerTierName(tier - 1)
+                    : chain.outputTierName(tier)))
         ],
         onChanged: chain.hasRecords
             ? null
@@ -153,11 +156,13 @@ class _ChainPageState extends State<ChainPage> {
                   if (o != null && r != null) {
                     total = ChainCalculator.addedCost(step, r, o,
                         stationOverride: fee,
-                        extra: double.tryParse(extra.text) ?? 0);
+                        extra: double.tryParse(extra.text) ?? 0,
+                        crafts: o / chain.outputPerCraft);
                   }
                 } on ArgumentError {/* Validation is shown on save. */}
                 return AlertDialog(
-                  title: Text('Record T${step.tier} refining'),
+                  title: Text(
+                      'Record ${chain.outputTierName(step.tier)} refining'),
                   content: SizedBox(
                       width: 440,
                       child: SingleChildScrollView(
@@ -166,16 +171,16 @@ class _ChainPageState extends State<ChainPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Text(
-                              'Started with ${amount(step.rawAvailable, decimals: 0)} T${step.tier} raw and ${amount(available, decimals: 0)} T${step.tier - 1} ${products[chain.material]}. Combine ALL reuse passes into one record. Do not mix in purchases or unrelated inventory changes.'),
+                              'Started with ${amount(step.rawAvailable, decimals: 0)} ${chain.rawTierName(step.tier)} raw and ${amount(available, decimals: 0)} ${chain.lowerTierName(step.tier - 1)} ${products[chain.material]}. Combine ALL reuse passes into one record. Do not mix in purchases or unrelated inventory changes.'),
                           const SizedBox(height: 12),
                           actualInput('Finished items made', output,
-                              'Actual whole number of refined items produced. For these unenchanted recipes, one output equals one craft.'),
+                              'Actual whole number of refined items produced. Each refining cycle produces ${chain.outputPerCraft} item${chain.outputPerCraft == 1 ? '' : 's'}.'),
                           const SizedBox(height: 12),
                           actualInput('Raw materials remaining', raw,
                               'Count the raw materials left after ALL reuse passes, including returned and unused stock. Consumption is calculated from your starting raw quantity. No manual cost calculation is needed.'),
                           const SizedBox(height: 12),
                           actualInput(
-                              'T${step.tier - 1} refined materials remaining',
+                              '${chain.lowerTierName(step.tier - 1)} refined materials remaining',
                               lower,
                               'Count the lower-tier refined materials left after ALL reuse passes. The app subtracts this from the starting quantity and carries the consumed items’ cost forward automatically.'),
                           const SizedBox(height: 12),
@@ -295,7 +300,7 @@ class _ChainPageState extends State<ChainPage> {
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                             Text(
-                                'Available: ${amount(chain.steps.last.actualOutput! - chain.soldQuantity, decimals: 0)} T${chain.end} ${products[chain.material]}.'),
+                                'Available: ${amount(chain.steps.last.actualOutput! - chain.soldQuantity, decimals: 0)} ${chain.outputTierName(chain.end)} ${products[chain.material]}.'),
                             const SizedBox(height: 12),
                             dialogInput('Items sold', quantity,
                                 'Whole number of final-tier items sold in this transaction. Partial sales are supported; the remainder stays in inventory.'),
@@ -413,7 +418,43 @@ class _ChainPageState extends State<ChainPage> {
                 onChanged: locked
                     ? null
                     : (v) {
-                        if (v != null) update(() => chain.material = v);
+                        if (v != null) {
+                          update(() {
+                            chain.material = v;
+                            if (v == 4 && chain.enchantment > 3) {
+                              chain.enchantment = 3;
+                            }
+                          });
+                        }
+                      }),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<int>(
+                key: ValueKey(
+                    'chain-enchantment-${chain.enchantment}-${chain.material}'),
+                initialValue: chain.enchantment,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Enchantment'),
+                items: [
+                  const DropdownMenuItem(value: 0, child: Text('.0 · Normal')),
+                  for (var level = 1;
+                      level <= (chain.material == 4 ? 3 : 4);
+                      level++)
+                    DropdownMenuItem(value: level, child: Text('.$level')),
+                ],
+                onChanged: locked
+                    ? null
+                    : (value) {
+                        if (value != null) {
+                          update(() {
+                            chain.enchantment = value;
+                            if (chain.start < chain.minimumStart) {
+                              chain.start = chain.minimumStart;
+                            }
+                            if (chain.end < chain.start) {
+                              chain.end = chain.start;
+                            }
+                          });
+                        }
                       }),
             const SizedBox(height: 16),
             pair(
@@ -430,16 +471,16 @@ class _ChainPageState extends State<ChainPage> {
                 (v) => chain.startingQuantity = v,
                 enabled: !locked,
                 help:
-                    'How many refined items you already own at the selected Materials tier. For 1,000 T3 planks, choose T3 and enter 1000. Your next refining step will be T4. Start with refined materials. For example, turn T3 wood into T3 planks in-game first, then enter those planks here.'),
+                    'How many refined items you already own at the selected Materials tier. Start with refined materials and enter their total quantity. For enchanted refining, use the lower-tier enchantment required by the recipe.'),
             const SizedBox(height: 8),
-            input('Starting T${chain.start - 1} price', chain.startingPrice,
-                (v) => chain.startingPrice = v,
+            input('Starting ${chain.lowerTierName(chain.start - 1)} price',
+                chain.startingPrice, (v) => chain.startingPrice = v,
                 enabled: !locked,
                 help:
                     'Silver value per refined item you already have, including purchase fees or its previous production cost. This values your starting inventory; its cost is carried forward automatically. Banked and gathered materials still have value.'),
             const SizedBox(height: 8),
             Text(
-                'You have T${chain.start - 1} ${products[chain.material]}. Next: refine T${chain.start}. Unenchanted (.0) recipes only.'),
+                'You have ${chain.lowerTierName(chain.start - 1)} ${products[chain.material]}. Next: refine ${chain.outputTierName(chain.start)}. ${chain.material == 4 && chain.enchantment > 0 ? 'Enchanted stone makes ${chain.outputPerCraft} normal blocks per cycle.' : chain.enchantment > 0 && chain.start == 4 ? 'T4 uses normal T3 refined materials; T5 and above use the matching enchantment.' : chain.enchantment > 0 ? 'Use the matching enchantment on the previous tier.' : 'Unenchanted recipes use normal materials.'}'),
             if (locked) ...[
               const SizedBox(height: 12),
               const Text(
@@ -470,7 +511,7 @@ class _ChainPageState extends State<ChainPage> {
                       ? 'Recorded final output'
                       : 'Expected final output',
                   value:
-                      '${amount(plan.last.output)} T${chain.end} ${products[chain.material]}'),
+                      '${amount(plan.last.output)} ${chain.outputTierName(chain.end)} ${products[chain.material]}'),
               if (chain.target > 0)
                 detail(
                     'Target check',
@@ -567,7 +608,8 @@ class _ChainPageState extends State<ChainPage> {
               const Text('Remaining output inventory',
                   style: TextStyle(fontWeight: FontWeight.w700)),
               for (final stock in ledger.inventory)
-                detail('T${stock.tier} ${products[chain.material]}',
+                detail(
+                    '${chain.outputTierName(stock.tier)} ${products[chain.material]}',
                     '${amount(stock.quantity, decimals: 0)} · cost ${amount(stock.quantity * stock.unitCost)} silver'),
               detail(
                   'Net silver from recorded sales', amount(chain.saleReceived)),
@@ -670,7 +712,7 @@ class _ChainPageState extends State<ChainPage> {
           .replaceAll(RegExp(r'[^0-9]'), '')
           .substring(0, 14);
       final filename =
-          'albion-${reportRawNames[chain.material]}-T${chain.start - 1}-T${chain.end}-$stamp.pdf';
+          'albion-${reportRawNames[chain.material]}-${chain.lowerTierName(chain.start - 1)}-${chain.outputTierName(chain.end)}-$stamp.pdf';
       final saved = downloadPdf(RefiningPdf.build(report), filename);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(saved
@@ -748,14 +790,14 @@ class _ChainPageState extends State<ChainPage> {
       for (final row in breakdown.steps)
         if (row.rawRemaining == null || row.rawRemaining! > 0)
           breakdownRow(
-              'T${row.step.tier} $raw left',
+              '${chain.rawTierName(row.step.tier)} $raw left',
               row.rawRemaining == null
                   ? 'Not recorded'
                   : '${count(row.rawRemaining)} items - ${silver(row.rawRemainingValue)}'),
       for (final stock in breakdown.ledger.inventory
           .take(breakdown.ledger.inventory.length - 1))
         if (stock.quantity > 0)
-          breakdownRow('T${stock.tier} $product left',
+          breakdownRow('${chain.outputTierName(stock.tier)} $product left',
               '${count(stock.quantity)} items - ${silver(stock.quantity * stock.unitCost)}'),
       breakdownRow('Leftover value', silver(unusedValue),
           bold: true,
@@ -773,7 +815,7 @@ class _ChainPageState extends State<ChainPage> {
           key: ValueKey('actual-breakdown-${row.step.tier}'),
           tilePadding: EdgeInsets.zero,
           title: Text(
-              'T${row.step.tier} - ${count(row.step.actualOutput)} $product made'),
+              '${chain.outputTierName(row.step.tier)} - ${count(row.step.actualOutput)} $product made'),
           subtitle: Text(row.rawReturnRate == null
               ? 'Return rate not recorded'
               : '${amount(row.rawReturnRate!, decimals: 2)}% $raw return rate'),
@@ -783,7 +825,8 @@ class _ChainPageState extends State<ChainPage> {
                 row.step.actualRaw == null
                     ? 'Not recorded'
                     : '${count(row.step.actualRaw)} x ${amount(row.step.rawPrice, decimals: 2)} = ${silver(row.rawCost)}'),
-            breakdownRow('T${row.step.tier - 1} $product used',
+            breakdownRow(
+                '${chain.lowerTierName(row.step.tier - 1)} $product used',
                 '${count(row.step.actualLower)} x ${amount(row.lowerUnitCost, decimals: 2)} = ${silver(row.lowerCost)}'),
             breakdownRow(
                 '$raw returned',
@@ -798,7 +841,7 @@ class _ChainPageState extends State<ChainPage> {
                     ? 'Not recorded'
                     : '${amount(row.rawReturnRate!, decimals: 2)}%',
                 help:
-                    'Actual rate = (output x raw units per craft - raw used) / (output x raw units per craft) x 100. Uses recorded quantities from every reuse pass.'),
+                    'Actual rate = (gross recipe raw usage - raw used) / gross recipe raw usage x 100. Uses recorded quantities from every reuse pass.'),
             breakdownRow(
                 '$product returned',
                 row.lowerReturned == null
@@ -810,7 +853,7 @@ class _ChainPageState extends State<ChainPage> {
                     ? 'Not recorded'
                     : '${amount(row.lowerReturnRate!, decimals: 2)}%',
                 help:
-                    'For these unenchanted recipes, gross lower-tier usage equals total output. Actual rate = (output - lower-tier items used) / output x 100.'),
+                    'Actual rate = (gross lower-tier recipe usage - lower-tier items used) / gross lower-tier recipe usage x 100.'),
             breakdownRow('Return rate you entered',
                 '${amount(row.step.returnRate, decimals: 2)}%'),
             breakdownRow(
@@ -818,7 +861,8 @@ class _ChainPageState extends State<ChainPage> {
                 row.rawRemaining == null
                     ? 'Not recorded'
                     : '${count(row.rawRemaining)} items - ${silver(row.rawRemainingValue)}'),
-            breakdownRow('T${row.step.tier - 1} $product left',
+            breakdownRow(
+                '${chain.lowerTierName(row.step.tier - 1)} $product left',
                 '${count(row.lowerRemaining)} items - ${silver(row.lowerRemainingValue)}'),
             breakdownRow(
                 row.step.stationEstimated == true
@@ -837,7 +881,7 @@ class _ChainPageState extends State<ChainPage> {
         ),
       breakdownHeading('Finished materials'),
       breakdownRow('Latest output made',
-          '${count(last.step.actualOutput)} T${last.step.tier} $product'),
+          '${count(last.step.actualOutput)} ${chain.outputTierName(last.step.tier)} $product'),
       breakdownRow('Still unsold',
           '${count(breakdown.ledger.inventory.last.quantity)} items'),
       _Stat(
@@ -870,25 +914,25 @@ class _ChainPageState extends State<ChainPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                    'T${step.tier} ${products[chain.material]} · ${step.done ? (step.tier == chain.end && chain.soldQuantity == step.actualOutput ? 'Sold' : 'Refined') : 'Planned'}',
+                    '${chain.outputTierName(step.tier)} ${products[chain.material]} · ${step.done ? (step.tier == chain.end && chain.soldQuantity == step.actualOutput ? 'Sold' : 'Refined') : 'Planned'}',
                     style: const TextStyle(
                         fontSize: 17, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
                 Text(
-                    '1 output = ${step.rawPerCraft} T${step.tier} raw + 1 T${step.tier - 1} refined, before returns.'),
-                input('T${step.tier} raw materials available',
+                    '${chain.outputPerCraft} ${chain.outputTierName(step.tier)} output = ${step.rawPerCraft} ${chain.rawTierName(step.tier)} raw + ${chain.lowerPerCraft} ${chain.lowerTierName(step.tier - 1)} refined, per cycle before returns.'),
+                input('${chain.rawTierName(step.tier)} raw materials available',
                     step.rawAvailable, (v) => step.rawAvailable = v,
                     enabled: !locked,
                     help:
-                        'Whole number of raw T${step.tier} resources available for this step, not silver. Expected output is limited by both this stock and the lower-tier refined items carried forward. Returns are reused in the estimate.'),
+                        'Whole number of raw ${chain.rawTierName(step.tier)} resources available for this step, not silver. Expected output is limited by both this stock and the lower-tier refined items carried forward. Returns are reused in the estimate.'),
                 pair(
-                    input('T${step.tier} raw price', step.rawPrice,
-                        (v) => step.rawPrice = v,
+                    input('${chain.rawTierName(step.tier)} raw price',
+                        step.rawPrice, (v) => step.rawPrice = v,
                         enabled: !locked,
                         help:
-                            'Silver per unenchanted T${step.tier} raw resource. Include material purchase fees if applicable. Use the value of consumed resources even if you gathered them.'),
-                    input('T${step.tier} return rate (%)', step.returnRate,
-                        (v) => step.returnRate = v,
+                            'Silver per ${chain.rawTierName(step.tier)} raw resource. Include material purchase fees if applicable. Use the value of consumed resources even if you gathered them.'),
+                    input('${chain.rawTierName(step.tier)} return rate (%)',
+                        step.returnRate, (v) => step.returnRate = v,
                         enabled: !locked,
                         help: fieldHelp['Resource return rate (%)'])),
                 ExpansionTile(
@@ -896,12 +940,16 @@ class _ChainPageState extends State<ChainPage> {
                     title: const Text('Station settings'),
                     children: [
                       pair(
-                          input('T${step.tier} station fee / 100 nutrition',
-                              step.stationRate, (v) => step.stationRate = v,
+                          input(
+                              '${chain.outputTierName(step.tier)} station fee / 100 nutrition',
+                              step.stationRate,
+                              (v) => step.stationRate = v,
                               enabled: !locked,
                               help: fieldHelp['Station fee / 100 nutrition']),
-                          input('T${step.tier} nutrition per craft',
-                              step.nutrition, (v) => step.nutrition = v,
+                          input(
+                              '${chain.outputTierName(step.tier)} nutrition per craft',
+                              step.nutrition,
+                              (v) => step.nutrition = v,
                               enabled: !locked && step.stationRate > 0,
                               help: fieldHelp['Nutrition per craft'])),
                     ]),
@@ -912,11 +960,11 @@ class _ChainPageState extends State<ChainPage> {
                       amount((step.rawAvailable - estimate.raw)
                           .clamp(0, double.infinity))),
                   detail('Expected raw consumed',
-                      '${amount(estimate.raw)} T${step.tier} raw'),
+                      '${amount(estimate.raw)} ${chain.rawTierName(step.tier)} raw'),
                   detail(
                       step.tier == chain.start
                           ? 'Starting ingredient consumed'
-                          : 'Carried from T${step.tier - 1}',
+                          : 'Carried from ${chain.lowerTierName(step.tier - 1)}',
                       '${amount(estimate.lower)} refined items'),
                   detail('Cost added at this tier',
                       '${amount(estimate.addedCost)} silver'),
@@ -960,7 +1008,7 @@ class _ChainPageState extends State<ChainPage> {
                       child: Text(step.tier == chain.start ||
                               chain.tiers[step.tier - 1]!.done
                           ? 'Record refining'
-                          : 'Record T${step.tier - 1} first')),
+                          : 'Record ${chain.outputTierName(step.tier - 1)} first')),
                 ],
               ],
             )),

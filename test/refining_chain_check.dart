@@ -229,6 +229,83 @@ void main() {
       legacyBreakdown.totalInvestment != null) {
     throw StateError('Missing legacy quantities must not be guessed');
   }
+
+  final enchanted = RefiningChain()
+    ..enchantment = 1
+    ..start = 4
+    ..end = 5
+    ..startingQuantity = 100
+    ..startingPrice = 5;
+  enchanted.tiers[4]!
+    ..rawAvailable = 200
+    ..rawPrice = 10
+    ..returnRate = 0
+    ..stationRate = 100
+    ..nutrition = 2;
+  enchanted.tiers[5]!
+    ..rawAvailable = 300
+    ..rawPrice = 15
+    ..returnRate = 0;
+  final enchantedPlan = ChainCalculator.plan(enchanted);
+  close(enchantedPlan[0].output, 100, 'T4.1 output count');
+  close(enchantedPlan[0].lower, 100, 'T4.1 uses normal T3 refined input');
+  close(enchantedPlan[0].station, 200, 'T4.1 fee counts refine cycles');
+  close(enchantedPlan[0].unitCost, 27, 'T4.1 cost includes normal T3 input');
+  close(enchantedPlan[1].output, 100, 'T5.1 output count');
+  close(enchantedPlan[1].lower, 100, 'T5.1 carries T4.1 refined input');
+  if (enchanted.lowerTierName(3) != 'T3' ||
+      enchanted.lowerTierName(4) != 'T4.1' ||
+      enchanted.outputTierName(4) != 'T4.1') {
+    throw StateError('Enchanted tier labels or T4 exception are incorrect');
+  }
+
+  for (var level = 1; level <= 3; level++) {
+    final multiplier = 1 << level;
+    final stone = RefiningChain()
+      ..material = 4
+      ..enchantment = level
+      ..start = 4
+      ..end = 4
+      ..startingQuantity = 100.0 * multiplier
+      ..startingPrice = 0;
+    final step = stone.tiers[4]!
+      ..rawAvailable = 200
+      ..rawPrice = 10
+      ..returnRate = 0
+      ..stationRate = 100
+      ..nutrition = 2;
+    final estimate = ChainCalculator.plan(stone).single;
+    close(estimate.crafts, 100, 'Stone .$level craft count');
+    close(estimate.output, 100.0 * multiplier, 'Stone .$level block output');
+    close(estimate.raw, 200, 'Stone .$level raw amount');
+    close(estimate.lower, 100.0 * multiplier,
+        'Stone .$level lower-tier blocks');
+    close(estimate.station, 200, 'Stone .$level station fee per craft');
+    ChainCalculator.recordRemaining(stone, step,
+        output: 100.0 * multiplier,
+        rawRemaining: 0,
+        lowerRemaining: 0);
+    final stoneBreakdown = ChainCalculator.breakdown(stone).steps.single;
+    close(stoneBreakdown.rawGross, 200, 'Stone .$level gross raw usage');
+    close(stoneBreakdown.lowerGross, 100.0 * multiplier,
+        'Stone .$level gross lower-tier usage');
+    close(step.actualStation!, 200, 'Stone .$level recorded station estimate');
+    final restoredStone = RefiningChain.decode(stone.encode());
+    if (restoredStone.enchantment != level) {
+      throw StateError('Stone .$level enchantment did not survive save/load');
+    }
+  }
+  final enchantedStoneInvalid = RefiningChain()
+    ..material = 4
+    ..enchantment = 1
+    ..start = 4
+    ..end = 4;
+  enchantedStoneInvalid.tiers[4]!.rawAvailable = 20;
+  rejects(
+      () => ChainCalculator.recordRemaining(enchantedStoneInvalid,
+          enchantedStoneInvalid.tiers[4]!,
+          output: 3, rawRemaining: 14, lowerRemaining: 6),
+      'Stone output must be a whole recipe batch');
   stdout.writeln(
-      'Passed: real session reconciliation, remaining-material inputs, returns, leftovers, exact/estimated fees, realized ROI, inventory conservation, legacy compatibility, and forward planning.');
+      'Passed: unenchanted and enchanted recipes, stone batch multipliers, returns, station fees, session reconciliation, leftovers, actual records, inventory conservation, save migration, and forward planning.');
 }

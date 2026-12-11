@@ -48,7 +48,7 @@ class ChainStep {
 }
 
 class RefiningChain {
-  int material = 0, start = 4, end = 5;
+  int material = 0, start = 4, end = 5, enchantment = 0;
   double startingQuantity = 1000;
   double target = 0,
       startingPrice = 0,
@@ -61,6 +61,33 @@ class RefiningChain {
     for (var t = 3; t <= 8; t++) t: ChainStep(t)
   };
   List<ChainStep> get steps => [for (var t = start; t <= end; t++) tiers[t]!];
+  int get outputPerCraft => material == 4 ? _stoneMultiplier : 1;
+  int get lowerPerCraft => outputPerCraft;
+  int get _stoneMultiplier => switch (enchantment) {
+        1 => 2,
+        2 => 4,
+        3 => 8,
+        _ => 1,
+      };
+  int get minimumStart => enchantment == 0 ? 3 : 4;
+  int rawEnchantment(int tier) => tier >= 4 ? enchantment : 0;
+  int lowerEnchantment(int tier) =>
+      material != 4 && tier >= 5 ? enchantment : 0;
+  String outputTierName(int tier) {
+    final level = material == 4 ? 0 : (tier >= 4 ? enchantment : 0);
+    return 'T$tier${level == 0 ? '' : '.$level'}';
+  }
+
+  String rawTierName(int tier) {
+    final level = rawEnchantment(tier);
+    return 'T$tier${level == 0 ? '' : '.$level'}';
+  }
+
+  String lowerTierName(int tier) {
+    final level = lowerEnchantment(tier + 1);
+    return 'T$tier${level == 0 ? '' : '.$level'}';
+  }
+
   bool get hasRecords => tiers.values.any((s) => s.done);
   bool get complete => steps.every((s) => s.done);
   void clearRecords() {
@@ -73,9 +100,10 @@ class RefiningChain {
   }
 
   String encode() => jsonEncode({
-        'version': 2,
+        'version': 3,
         'startingQuantity': startingQuantity,
         'material': material,
+        'enchantment': enchantment,
         'start': start,
         'end': end,
         'target': target,
@@ -92,11 +120,14 @@ class RefiningChain {
     final j = jsonDecode(value) as Map<String, dynamic>;
     final c = RefiningChain();
     c.material = j['material'] as int;
+    c.enchantment = (j['enchantment'] as int?) ?? 0;
     c.start = j['start'] as int;
     c.end = j['end'] as int;
     if (c.material < 0 ||
         c.material > 4 ||
-        c.start < 3 ||
+        c.enchantment < 0 ||
+        c.enchantment > (c.material == 4 ? 3 : 4) ||
+        c.start < (c.enchantment == 0 ? 3 : 4) ||
         c.end > 8 ||
         c.start > c.end) {
       throw const FormatException('Invalid chain');
@@ -113,7 +144,7 @@ class RefiningChain {
     c.sellOrder = j['sellOrder'] as bool;
     c.soldQuantity = (j['soldQuantity'] as num).toDouble();
     c.saleReceived = (j['saleReceived'] as num).toDouble();
-    if (j['version'] == 2) {
+    if ((j['version'] as int? ?? 1) >= 2) {
       c.startingQuantity = (j['startingQuantity'] as num).toDouble();
     } else {
       // Preserve old records and their cost basis. Infer stock for old plans.
@@ -133,8 +164,8 @@ class RefiningChain {
 
 class ChainEstimate {
   final ChainStep step;
-  final double output, raw, lower, station, addedCost, unitCost;
-  const ChainEstimate(this.step, this.output, this.raw, this.lower,
+  final double crafts, output, raw, lower, station, addedCost, unitCost;
+  const ChainEstimate(this.step, this.crafts, this.output, this.raw, this.lower,
       this.station, this.addedCost, this.unitCost);
 }
 
@@ -152,11 +183,13 @@ class ChainLedger {
 
 class ChainStepBreakdown {
   final ChainStep step;
+  final int outputPerCraft, lowerPerCraft;
   final double lowerStarting, lowerUnitCost, outputUnitCost;
-  const ChainStepBreakdown(
-      this.step, this.lowerStarting, this.lowerUnitCost, this.outputUnitCost);
-  double get rawGross => step.actualOutput! * step.rawPerCraft;
-  double get lowerGross => step.actualOutput!;
+  const ChainStepBreakdown(this.step, this.outputPerCraft, this.lowerPerCraft,
+      this.lowerStarting, this.lowerUnitCost, this.outputUnitCost);
+  double get crafts => step.actualOutput! / outputPerCraft;
+  double get rawGross => crafts * step.rawPerCraft;
+  double get lowerGross => crafts * lowerPerCraft;
   double? get rawReturned =>
       step.actualRaw == null || step.actualRaw! > rawGross
           ? null
@@ -225,11 +258,17 @@ class ChainBreakdown {
 class ChainCalculator {
   static List<ChainEstimate> plan(RefiningChain c) {
     if (c.start < 3 ||
+        c.start < c.minimumStart ||
+        c.start > 8 ||
+        c.end < c.start ||
         c.end > 8 ||
-        c.start > c.end ||
         [c.startingPrice, c.sellPrice, c.saleTax, c.setupFee]
             .any((v) => !v.isFinite) ||
         !c.target.isFinite ||
+        c.material < 0 ||
+        c.material > 4 ||
+        c.enchantment < 0 ||
+        c.enchantment > (c.material == 4 ? 3 : 4) ||
         c.target < 0 ||
         !c.startingQuantity.isFinite ||
         c.startingQuantity <= 0 ||
@@ -264,35 +303,40 @@ class ChainCalculator {
             'Add nutrition per craft for T${s.tier}, or enter 0 for a free station.');
       }
       final spent = 1 - s.returnRate / 100;
-      var output = s.done
-          ? s.actualOutput!
+      final outputPerCraft = c.outputPerCraft, lowerPerCraft = c.lowerPerCraft;
+      var crafts = s.done
+          ? s.actualOutput! / outputPerCraft
           : (s.rawAvailable / (s.rawPerCraft * spent))
-              .clamp(0, available / spent)
+              .clamp(0, available / (lowerPerCraft * spent))
               .toDouble();
       // An expected-value projection cannot start without one complete recipe.
-      if (!s.done && (s.rawAvailable < s.rawPerCraft || available < 1)) {
-        output = 0;
+      if (!s.done &&
+          (s.rawAvailable < s.rawPerCraft || available < lowerPerCraft)) {
+        crafts = 0;
       }
-      final lower = s.done ? s.actualLower! : output * spent;
+      final output = s.done ? s.actualOutput! : crafts * outputPerCraft;
+      final lower = s.done ? s.actualLower! : crafts * lowerPerCraft * spent;
       final raw = s.done
-          ? (s.actualRaw ?? output * spent * s.rawPerCraft)
-          : output * spent * s.rawPerCraft;
+          ? (s.actualRaw ?? crafts * s.rawPerCraft * spent)
+          : crafts * s.rawPerCraft * spent;
       final station = s.done
           ? (s.actualStation ?? 0)
-          : output * s.nutrition * s.stationRate / 100;
+          : crafts * s.nutrition * s.stationRate / 100;
       final added = s.done ? s.actualAddedCost! : raw * s.rawPrice + station;
       lowerCost = output == 0 ? 0 : (lower * lowerCost + added) / output;
-      rows.add(ChainEstimate(s, output, raw, lower, station, added, lowerCost));
+      rows.add(ChainEstimate(
+          s, crafts, output, raw, lower, station, added, lowerCost));
       available = output;
     }
     return rows;
   }
 
   static double addedCost(ChainStep step, double rawConsumed, double output,
-      {double? stationOverride, double extra = 0}) {
+      {double? stationOverride, double extra = 0, double? crafts}) {
+    final craftCount = crafts ?? output;
     final station =
-        stationOverride ?? output * step.nutrition * step.stationRate / 100;
-    if ([rawConsumed, output, station, extra, step.rawPrice]
+        stationOverride ?? craftCount * step.nutrition * step.stationRate / 100;
+    if ([rawConsumed, output, station, extra, step.rawPrice, craftCount]
             .any((v) => !v.isFinite || v < 0) ||
         rawConsumed != rawConsumed.roundToDouble() ||
         output <= 0 ||
@@ -330,17 +374,22 @@ class ChainCalculator {
     }
     final raw = step.rawAvailable - rawRemaining,
         lower = lowerStarting - lowerRemaining;
-    if (raw > output * step.rawPerCraft || lower > output) {
+    final outputPerCraft = c.outputPerCraft,
+        lowerPerCraft = c.lowerPerCraft,
+        crafts = output / outputPerCraft;
+    if (output % outputPerCraft != 0 ||
+        raw > crafts * step.rawPerCraft ||
+        lower > crafts * lowerPerCraft) {
       throw ArgumentError(
-          'These quantities imply more materials consumed than the recipe used. Include output from every reuse pass and check the remaining amounts.');
+          'These quantities do not match the recipe. Check finished output and include all reuse passes and remaining materials.');
     }
     final cost = addedCost(step, raw, output,
-        stationOverride: stationCharge, extra: extra);
+        stationOverride: stationCharge, extra: extra, crafts: crafts);
     step.actualOutput = output;
     step.actualRaw = raw;
     step.actualLower = lower;
     step.actualStation =
-        stationCharge ?? output * step.nutrition * step.stationRate / 100;
+        stationCharge ?? crafts * step.nutrition * step.stationRate / 100;
     step.stationEstimated = stationCharge == null;
     step.actualAddedCost = cost;
   }
@@ -354,8 +403,8 @@ class ChainCalculator {
       final unitCost =
           (step.actualLower! * lowerUnitCost + step.actualAddedCost!) /
               step.actualOutput!;
-      rows.add(
-          ChainStepBreakdown(step, lowerStarting, lowerUnitCost, unitCost));
+      rows.add(ChainStepBreakdown(step, c.outputPerCraft, c.lowerPerCraft,
+          lowerStarting, lowerUnitCost, unitCost));
       lowerStarting = step.actualOutput!;
       lowerUnitCost = unitCost;
     }
@@ -404,7 +453,7 @@ class ChainCalculator {
         final previous = inventory.removeLast();
         if (lower > previous.quantity) {
           throw ArgumentError(
-              'Not enough T${s.tier - 1} inventory. Undo the previous tier and record its full output, or check the lower-tier consumption.');
+              'Not enough ${c.lowerTierName(s.tier - 1)} inventory. Undo the previous tier and record its full output, or check the lower-tier consumption.');
         }
         inventory.add(ChainInventory(
             previous.tier, previous.quantity - lower, previous.unitCost));

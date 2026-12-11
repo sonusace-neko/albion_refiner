@@ -22,7 +22,10 @@ rates remain editable rather than being enforced.
 - Material prices are silver per item and include purchase fees. Other expenses
   and actual station payments are totals for the recorded session.
 - Station nutrition is per recipe execution. Free stations need no nutrition.
-- The chain supports unenchanted recipes only, with fixed per-tier quantities.
+- The chain supports .0–.4 enchanted recipes for wood, ore, fiber and hide, and
+  .0–.3 for stone. Enchanted T4 uses normal T3 refined material; T5 and higher
+  use matching enchantments. Enchanted stone multiplies lower-tier input and
+  output by 2, 4 or 8.
 - Actual output and remaining materials cover every reuse pass. Gross recipe
   use minus net consumption gives cumulative returns, not final leftovers.
 - Starting and intermediate refined costs are carried forward without duplicate

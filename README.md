@@ -88,11 +88,14 @@ in your normal development environment.
 ## Refining chain
 
 The app opens directly on your refining chain. Start with refined materials you already have.
-Choose their tier (T2–T7), quantity, value per item, and the final tier. For example,
-1,000 T3 planks start a T4 refining step. If you have raw wood instead, refine it
-first in-game, then enter the refined output here. Unenchanted recipes only.
+Choose the resource, enchantment, starting refined tier, quantity, value per item,
+and final tier. For example, 1,000 T3 planks start a T4 refining step. Enchanted
+chains start at T4: T4 recipes use normal T3 refined materials, while T5 and higher
+use the matching enchantment on the previous tier. Stone has no enchanted blocks;
+enchanted stone produces 2, 4, or 8 normal blocks per cycle and uses that many
+lower-tier blocks. Stone enchantments are supported through .3 only.
 
-Enter raw quantities and prices for each upcoming tier. The estimate moves
+Enter raw quantities and enchantment-specific prices for each upcoming tier. The estimate moves
 forward, limited by both raw stock and lower-tier refined stock. It assumes
 repeated reuse of average returns; fractional expected outputs are not guaranteed
 whole-item results or exact small-batch forecasts. At least one complete recipe
